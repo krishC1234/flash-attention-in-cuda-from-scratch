@@ -276,8 +276,16 @@ __device__ void tile_scores(const float* q_tile, const float* k_tile, float* s_t
     } 
 }
 
-# Step 19 - tile_rowmax (not yet solved)
-# TODO: implement
+# Step 19 - tile_rowmax
+__device__ void tile_rowmax(const float* s_tile, float* row_max_out, int tile_q, int tile_k, int thread_id, int num_threads) {
+    for (int row_idx = thread_id; row_idx < tile_q; row_idx += num_threads){
+        float maximum = -INFINITY;
+        for (int offset = 0; offset < tile_k; offset++) {
+            maximum = fmaxf(maximum, s_tile[row_idx * tile_k + offset]);
+        }
+        row_max_out[row_idx] = maximum;
+    }
+}
 
 # Step 20 - tile_exp (not yet solved)
 # TODO: implement
