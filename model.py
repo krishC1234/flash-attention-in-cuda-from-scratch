@@ -258,8 +258,23 @@ __device__ void load_tile(const float* src, float* shared_dst,
     }
 }
 
-# Step 18 - tile_scores (not yet solved)
-# TODO: implement
+# Step 18 - tile_scores
+__device__ void tile_scores(const float* q_tile, const float* k_tile, float* s_tile,
+                            int tile_q, int tile_k, int head_dim, float scale,
+                            int thread_id, int num_threads) {
+    int total_elements = tile_q * tile_k;
+    for (int tile_idx = thread_id; tile_idx < total_elements; tile_idx += num_threads) {
+        int tile_row = tile_idx / tile_k; 
+        int tile_col = tile_idx % tile_k; 
+
+        float sum = 0.0f;
+        for (int offset = 0; offset < head_dim; offset++) {
+            sum += q_tile[tile_row * head_dim + offset] * k_tile[tile_col * head_dim + offset];
+        }
+        
+        s_tile[tile_row * tile_k + tile_col] = scale * sum;
+    } 
+}
 
 # Step 19 - tile_rowmax (not yet solved)
 # TODO: implement
