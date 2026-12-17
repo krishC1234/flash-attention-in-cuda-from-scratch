@@ -313,8 +313,20 @@ __device__ void tile_rowsum(const float* p_tile, float* row_sum_out,
     }
 }
 
-# Step 22 - accumulate_pv (not yet solved)
-# TODO: implement
+# Step 22 - accumulate_pv
+__device__ void accumulate_pv(const float* p_tile, const float* v_tile, float* out_acc, int tile_q, int tile_k, int head_dim, int thread_id, int num_threads) {
+    // TODO: cooperatively add P_tile * V_tile into out_acc
+    for(int thread_idx = thread_id; thread_idx < tile_q * head_dim; thread_idx += num_threads) {
+        int tile_row = thread_idx / head_dim;
+        int tile_col = thread_idx % head_dim;
+        float sum = 0.0f;
+
+        for (int offset = 0; offset < tile_k; offset++) {
+            sum += p_tile[tile_row * tile_k + offset] * v_tile[offset * head_dim + tile_col];
+        }
+        out_acc[thread_idx] += sum;
+    }
+}
 
 # Step 23 - flash_attention_kernel (not yet solved)
 # TODO: implement
