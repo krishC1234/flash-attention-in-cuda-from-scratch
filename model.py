@@ -299,8 +299,19 @@ __device__ void tile_exp(float* s_tile, const float* row_max,
     }
 }
 
-# Step 21 - tile_rowsum (not yet solved)
-# TODO: implement
+# Step 21 - tile_rowsum
+__device__ void tile_rowsum(const float* p_tile, float* row_sum_out,
+                            int tile_q, int tile_k,
+                            int thread_id, int num_threads) {
+    // TODO: cooperatively fill row_sum_out[r] with the sum of p_tile row r
+    for (int row_idx = thread_id; row_idx < tile_q; row_idx += num_threads){
+        float rowsum = 0.0f;
+        for (int offset = 0; offset < tile_k; offset++) {
+            rowsum += p_tile[row_idx * tile_k + offset];
+        }
+        row_sum_out[row_idx] = rowsum;
+    }
+}
 
 # Step 22 - accumulate_pv (not yet solved)
 # TODO: implement
