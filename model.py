@@ -445,6 +445,99 @@ __device__ void causal_mask(float* s_tile, int q_row_start, int k_col_start,
     }
 }
 
-# Step 26 - flash_attention_causal_kernel (not yet solved)
-# TODO: implement
+# Step 26 - flash_attention_causal_kernel
+__global__ void flash_attention_causal_kernel(const float* q, const float* k, const float* v,
+                                                float* out, int seq_len, int head_dim,
+                                                int tile_q, int tile_k, float scale) {
+    // Variables passed into the device methods 
+    int q_row_start = blockIdx.x * tile_q;
+    int thread_id = threadIdx.x;
+    int num_threads = blockDim.x;
+
+    // Declare all shared memory in SRAM
+    extern __shared__ float shared_mem[];
+    float* q_tile = shared_mem;
+    float* k_tile = q_tile + tile_q * head_dim; 
+    float* v_tile = k_tile + tile_k * head_dim;
+    float* s_tile = v_tile + tile_k * head_dim; 
+    float* out_acc = s_tile + tile_q * tile_k; 
+    float* running_max = out_acc + tile_q * head_dim;
+    float* running_sum = running_max + tile_q; 
+    float* row_stats = running_sum + tile_q;
+    
+    // Load the q tile
+    load_tile(q, q_tile, q_row_start, 0, seq_len, head_dim, tile_q, head_dim, thread_id, num_threads);
+
+    // Declare variables used in KV loop 
+    for (int row = thread_id; row < tile_q; row += num_threads) {
+        running_max[row] = -INFINITY;
+        running_sum[row] = 0.0f;
+    }
+    for (int thread_idx = thread_id; thread_idx < tile_q * head_dim; thread_idx += num_threads) {
+        out_acc[thread_idx] = 0.0f;
+    }
+    __syncthreads();
+
+    // KV Loop where we stream through all K and V tiles 
+    for (int k_row_start = 0; k_row_start < seq_len && k_row_start < q_row_start + tile_q; k_row_start += tile_k) {
+        load_tile(k, k_tile, k_row_start, 0, seq_len, head_dim, tile_k, head_dim, thread_id, num_threads);
+        load_tile(v, v_tile, k_row_start, 0, seq_len, head_dim, tile_k, head_dim, thread_id, num_threads);
+        __syncthreads();
+
+        tile_scores(q_tile, k_tile, s_tile, tile_q, tile_k, head_dim, scale, thread_id, num_threads);
+        __syncthreads();
+
+        // Zero out inacessible values beyond seq_len
+        for (int thread_idx = thread_id; thread_idx < tile_q * tile_k; thread_idx += num_threads) {
+            int tile_col = thread_idx % tile_k;
+
+            if (k_row_start + tile_col >= seq_len) {
+                s_tile[thread_idx] = -INFINITY;
+            }
+        }
+        __syncthreads();
+
+        // Call causal mask so queries cant attend to future keys 
+        causal_mask(s_tile, q_row_start, k_row_start, tile_q, tile_k, thread_id, num_threads);
+
+        tile_rowmax(s_tile, row_stats, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        for (int row = thread_id; row < tile_q; row += num_threads) {
+            float new_max = online_max(running_max[row], row_stats[row]);
+            float correction = correction_factor(running_max[row], new_max);
+
+            rescale_output(out_acc + row * head_dim, head_dim, correction);
+            running_sum[row] = update_running_sum(running_sum[row], correction, 0.0f);
+            running_max[row] = new_max;
+        }
+        __syncthreads();
+
+        tile_exp(s_tile, running_max, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        tile_rowsum(s_tile, row_stats, tile_q, tile_k, thread_id, num_threads);
+        __syncthreads();
+
+        for (int row = thread_id; row < tile_q; row += num_threads) {
+            running_sum[row] = update_running_sum(running_sum[row], 1.0f, row_stats[row]);
+        }
+        __syncthreads();
+
+        accumulate_pv(s_tile, v_tile, out_acc, tile_q, tile_k, head_dim, thread_id, num_threads);
+        __syncthreads();
+    }
+
+    // Normalization & write to main memory
+    for (int thread_idx = thread_id; thread_idx < tile_q * head_dim; thread_idx += num_threads) {
+        int tile_row = thread_idx / head_dim;
+        int tile_col = thread_idx % head_dim;
+
+        int global_row = q_row_start + tile_row;
+        if (global_row < seq_len) {
+            out[global_row * head_dim + tile_col] = out_acc[thread_idx]/running_sum[tile_row];
+        }
+    }
+    __syncthreads();
+}
 
