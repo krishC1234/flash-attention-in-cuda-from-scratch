@@ -432,8 +432,18 @@ void flash_attention_launcher(const float* d_q, const float* d_k, const float* d
     flash_attention_kernel<<<num_blocks, num_threads, shared_mem_bytes>>>(d_q, d_k, d_v, d_out, seq_len, head_dim, tile_q, tile_k, scale);
 }
 
-# Step 25 - causal_mask (not yet solved)
-# TODO: implement
+# Step 25 - causal_mask
+__device__ void causal_mask(float* s_tile, int q_row_start, int k_col_start,
+                            int tile_q, int tile_k, int thread_id, int num_threads) {
+    for (int thread_idx = thread_id; thread_idx < tile_q * tile_k; thread_idx += num_threads) {
+        int tile_row = thread_idx / tile_k;
+        int tile_col = thread_idx % tile_k;
+
+        if (q_row_start + tile_row < k_col_start + tile_col) {
+            s_tile[tile_row * tile_k + tile_col] = -INFINITY;
+        }
+    }
+}
 
 # Step 26 - flash_attention_causal_kernel (not yet solved)
 # TODO: implement
