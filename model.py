@@ -421,8 +421,16 @@ __global__ void flash_attention_kernel(const float* q, const float* k, const flo
     __syncthreads();
 }
 
-# Step 24 - flash_attention_launcher (not yet solved)
-# TODO: implement
+# Step 24 - flash_attention_launcher
+void flash_attention_launcher(const float* d_q, const float* d_k, const float* d_v,
+                              float* d_out, int seq_len, int head_dim,
+                              int tile_q, int tile_k) {
+    float scale = 1.0f/sqrtf(head_dim);
+    int num_blocks = (seq_len + tile_q - 1)/ tile_q;
+    int num_threads = 128; 
+    size_t shared_mem_bytes = (2 * tile_q * head_dim + 2 * tile_k * head_dim + tile_q * tile_k + tile_q * head_dim + 3 * tile_q) * sizeof(float);
+    flash_attention_kernel<<<num_blocks, num_threads, shared_mem_bytes>>>(d_q, d_k, d_v, d_out, seq_len, head_dim, tile_q, tile_k, scale);
+}
 
 # Step 25 - causal_mask (not yet solved)
 # TODO: implement
